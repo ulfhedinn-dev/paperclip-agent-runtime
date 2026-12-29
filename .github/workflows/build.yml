@@ -4,8 +4,10 @@ name: Build arm64 agent-runtime images
 # linux/arm64 (upstream publishes amd64 only). Runs on GitHub's free arm64 runners
 # (free for public repos). Pushes ghcr.io/ulfhedinn-dev/agent-runtime-<harness>:<version>.
 #
-# One local addition: the claude image gets a thin claude-agent-acp layer
-# (Dockerfile.claude-acp). The unmodified build stays at :<version>-upstream.
+# Local additions to the claude image, layered in order:
+#   :<version>-upstream  unmodified upstream build
+#   :<version>-acp       + claude-agent-acp (Dockerfile.claude-acp)
+#   :<version>           + QA tooling: Chromium, time, bc, jq, ... (Dockerfile.qa-tools)
 on:
   workflow_dispatch:
     inputs:
@@ -65,5 +67,16 @@ jobs:
             --platform linux/arm64 \
             --build-arg "BASE=${IMG}:${VERSION}-upstream" \
             -f local/Dockerfile.claude-acp \
+            -t "${IMG}:${VERSION}-acp" \
+            --push local
+      - name: Add QA tooling layer to the claude image
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          IMG="${REGISTRY}/agent-runtime-claude"
+          docker buildx build \
+            --platform linux/arm64 \
+            --build-arg "BASE=${IMG}:${VERSION}-acp" \
+            -f local/Dockerfile.qa-tools \
             -t "${IMG}:${VERSION}" \
             --push local
