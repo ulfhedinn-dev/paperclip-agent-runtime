@@ -1,0 +1,13 @@
+# Thin layer over the unmodified upstream-derived arm64 claude runtime image.
+# Adds the claude-agent-acp server that Paperclip's ACP engine launches.
+ARG BASE
+FROM ${BASE}
+
+USER root
+ARG ACP_VERSION=0.120.1
+RUN npm install -g @agentclientprotocol/claude-agent-acp@${ACP_VERSION} \
+    && { chown -R 1000:1000 /usr/lib/node_modules || true; }
+USER 1000:1000
+
+# Fail the build if the server is not on PATH.
+RUN command -v claude-agent-acp >/dev/null 2>&1 || (echo "claude-agent-acp not on PATH"; exit 1)
