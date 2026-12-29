@@ -8,6 +8,10 @@ name: Build arm64 agent-runtime images
 #   :<version>-upstream  unmodified upstream build
 #   :<version>-acp       + claude-agent-acp (Dockerfile.claude-acp)
 #   :<version>           + QA tooling: Chromium, time, bc, jq, ... (Dockerfile.qa-tools)
+#
+# The QA image is also published as ghcr.io/ulfhedinn-dev/qa/agent-runtime-claude:<version>.
+# The Kubernetes plugin hardcodes the tag (v1) and only lets us override the registry
+# path, and nodes cache :v1 (IfNotPresent). A different path forces a fresh pull.
 on:
   workflow_dispatch:
     inputs:
@@ -79,4 +83,5 @@ jobs:
             --build-arg "BASE=${IMG}:${VERSION}-acp" \
             -f local/Dockerfile.qa-tools \
             -t "${IMG}:${VERSION}" \
+            -t "${REGISTRY}/qa/agent-runtime-claude:${VERSION}" \
             --push local
