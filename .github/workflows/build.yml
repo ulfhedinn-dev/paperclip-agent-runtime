@@ -3,6 +3,9 @@ name: Build arm64 agent-runtime images
 # Rebuilds upstream paperclipai/paperclip docker/agent-runtime unchanged, but for
 # linux/arm64 (upstream publishes amd64 only). Runs on GitHub's free arm64 runners
 # (free for public repos). Pushes ghcr.io/ulfhedinn-dev/agent-runtime-<harness>:<version>.
+#
+# One local addition: the claude image gets a thin claude-agent-acp layer
+# (Dockerfile.claude-acp). The unmodified build stays at :<version>-upstream.
 on:
   workflow_dispatch:
     inputs:
@@ -27,8 +30,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: local
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           repository: paperclipai/paperclip
           ref: ${{ env.UPSTREAM_REF }}
+          path: upstream
           persist-credentials: false
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -37,6 +45,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push linux/arm64
+        working-directory: upstream
         env:
           VERSION: ${{ inputs.version }}
         run: |
@@ -45,3 +54,16 @@ jobs:
             --set '*.platform=linux/arm64' \
             base claude codex gemini opencode pi \
             --push
+      - name: Add claude-agent-acp layer to the claude image
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          IMG="${REGISTRY}/agent-runtime-claude"
+          # Keep the unmodified build under a separate tag, then layer on top of it.
+          docker buildx imagetools create -t "${IMG}:${VERSION}-upstream" "${IMG}:${VERSION}"
+          docker buildx build \
+            --platform linux/arm64 \
+            --build-arg "BASE=${IMG}:${VERSION}-upstream" \
+            -f local/Dockerfile.claude-acp \
+            -t "${IMG}:${VERSION}" \
+            --push local
