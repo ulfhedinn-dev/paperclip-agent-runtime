@@ -8,6 +8,9 @@ FROM ${BASE}
 USER root
 
 ARG PLAYWRIGHT_VERSION=1.66.1
+# pnpm 10 is a pure-JS tarball, so corepack can fully prefetch it. pnpm 12
+# downloads a native binary on first run, which fails on a read-only /opt/corepack.
+ARG PNPM_VERSION=10
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     COREPACK_HOME=/opt/corepack \
     NODE_PATH=/usr/lib/node_modules
@@ -28,12 +31,15 @@ RUN npm install -g playwright@${PLAYWRIGHT_VERSION} \
 # pnpm and yarn through corepack (pre-fetched into a shared, world-readable cache).
 RUN { command -v corepack >/dev/null 2>&1 || npm install -g corepack; } \
     && corepack enable pnpm yarn \
-    && corepack prepare pnpm@latest --activate \
+    && corepack prepare pnpm@${PNPM_VERSION} --activate \
     && corepack prepare yarn@stable --activate \
     && chmod -R a+rwX /opt/corepack
 
 USER 1000:1000
 
 # Fail the build if anything is missing or the browser cannot render.
+# pnpm/yarn are executed (not just found) with the cache made read-only-safe:
+# a first-run download would fail here exactly as it does in the sandbox pod.
 RUN test -x /usr/bin/time && command -v bc jq curl unzip pnpm yarn >/dev/null \
+    && pnpm --version && yarn --version \
     && chromium --headless --no-sandbox --disable-gpu --dump-dom about:blank | grep -q '<html'
