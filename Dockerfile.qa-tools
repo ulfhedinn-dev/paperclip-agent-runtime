@@ -1,16 +1,14 @@
 # QA tooling layer on top of the claude+ACP arm64 runtime image (ULF-1451).
 # Adds what a sandbox needs to start an app from a fresh clone and exercise it:
 # headless Chromium (Playwright build, works on linux/arm64), time, bc, jq,
-# curl, unzip, and pnpm/yarn via corepack. No Docker-in-Docker, no databases.
+# curl, unzip, and pnpm/yarn. No Docker-in-Docker, no databases.
 ARG BASE
 FROM ${BASE}
 
 USER root
 
 ARG PLAYWRIGHT_VERSION=1.66.1
-# pnpm 10 is a pure-JS tarball, so corepack can fully prefetch it. pnpm 12
-# downloads a native binary on first run, which fails on a read-only /opt/corepack.
-ARG PNPM_VERSION=10
+ARG PNPM_VERSION=10.34.10
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     COREPACK_HOME=/opt/corepack \
     NODE_PATH=/usr/lib/node_modules
@@ -28,18 +26,22 @@ RUN npm install -g playwright@${PLAYWRIGHT_VERSION} \
     && ln -s "$CHROME" /usr/local/bin/chromium \
     && chmod -R a+rX /opt/ms-playwright
 
-# pnpm and yarn through corepack (pre-fetched into a shared, world-readable cache).
+# yarn through corepack, pre-fetched into a shared cache.
+# pnpm is installed as a real pinned binary instead of a corepack shim: sandbox
+# runs inherit HOME and env from the host (COREPACK_HOME is not honoured and the
+# fallback cache is read-only), so a shim tries to download the latest pnpm and fails.
+# Projects that set "packageManager" still go through corepack and need network + a writable cache.
 RUN { command -v corepack >/dev/null 2>&1 || npm install -g corepack; } \
-    && corepack enable pnpm yarn \
-    && corepack prepare pnpm@${PNPM_VERSION} --activate \
+    && corepack enable yarn \
     && corepack prepare yarn@stable --activate \
-    && chmod -R a+rwX /opt/corepack
+    && chmod -R a+rwX /opt/corepack \
+    && npm install -g pnpm@${PNPM_VERSION} \
+    && rm -rf /root/.npm
 
 USER 1000:1000
 
 # Fail the build if anything is missing or the browser cannot render.
-# pnpm/yarn are executed (not just found) with the cache made read-only-safe:
-# a first-run download would fail here exactly as it does in the sandbox pod.
-RUN test -x /usr/bin/time && command -v bc jq curl unzip pnpm yarn >/dev/null \
-    && pnpm --version && yarn --version \
+# pnpm is checked with the corepack env removed and a bogus HOME, like a sandbox run.
+RUN test -x /usr/bin/time && command -v bc jq curl unzip yarn >/dev/null \
+    && env -u COREPACK_HOME HOME=/nonexistent pnpm --version | grep -qx "${PNPM_VERSION}" \
     && chromium --headless --no-sandbox --disable-gpu --dump-dom about:blank | grep -q '<html'
