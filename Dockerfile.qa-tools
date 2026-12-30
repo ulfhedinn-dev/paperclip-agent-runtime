@@ -1,7 +1,8 @@
 # QA tooling layer on top of the claude+ACP arm64 runtime image (ULF-1451).
 # Adds what a sandbox needs to start an app from a fresh clone and exercise it:
 # headless Chromium (Playwright build, works on linux/arm64), time, bc, jq,
-# curl, unzip, and pnpm/yarn. No Docker-in-Docker, no databases.
+# curl, unzip, pnpm/yarn, Node >=26, Go and the gh CLI (ULF-1520).
+# No Docker-in-Docker, no databases.
 ARG BASE
 FROM ${BASE}
 
@@ -9,13 +10,40 @@ USER root
 
 ARG PLAYWRIGHT_VERSION=1.66.1
 ARG PNPM_VERSION=10.34.10
+ARG NODE_VERSION=26.15.1
+ARG NODE_SHA256=47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+ARG GH_VERSION=2.108.0
+ARG GH_SHA256=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     COREPACK_HOME=/opt/corepack \
-    NODE_PATH=/usr/lib/node_modules
+    NODE_PATH=/usr/local/lib/node_modules:/usr/lib/node_modules
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       time bc jq curl unzip xz-utils \
     && rm -rf /var/lib/apt/lists/*
+
+# Node >=26 (some projects, e.g. furl, require it; the base image ships 24).
+# Installed under /usr/local so it shadows /usr/bin/node. Global npm packages from
+# the base layers (claude-agent-acp) stay in /usr/lib/node_modules and keep working.
+# Go (needed to build/run heimdall) and the real gh CLI are pinned tarballs with
+# checksum verification. gh still needs GH_TOKEN/auth from the broker at runtime.
+RUN set -eux; cd /tmp \
+    && curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-arm64.tar.xz" \
+    && echo "${NODE_SHA256}  node-v${NODE_VERSION}-linux-arm64.tar.xz" | sha256sum -c - \
+    && tar -xJf "node-v${NODE_VERSION}-linux-arm64.tar.xz" -C /usr/local --strip-components=1 --no-same-owner \
+    && curl -fsSLO "https://go.dev/dl/go${GO_VERSION}.linux-arm64.tar.gz" \
+    && echo "${GO_SHA256}  go${GO_VERSION}.linux-arm64.tar.gz" | sha256sum -c - \
+    && tar -xzf "go${GO_VERSION}.linux-arm64.tar.gz" -C /usr/local --no-same-owner \
+    && ln -s /usr/local/go/bin/go /usr/local/bin/go \
+    && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
+    && curl -fsSLO "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_arm64.tar.gz" \
+    && echo "${GH_SHA256}  gh_${GH_VERSION}_linux_arm64.tar.gz" | sha256sum -c - \
+    && tar -xzf "gh_${GH_VERSION}_linux_arm64.tar.gz" \
+    && install -m 0755 "gh_${GH_VERSION}_linux_arm64/bin/gh" /usr/local/bin/gh \
+    && rm -rf /tmp/* \
+    && node --version | grep -q "^v${NODE_VERSION}$"
 
 # Playwright pinned; its installer pulls Chromium plus the matching apt libraries.
 RUN npm install -g playwright@${PLAYWRIGHT_VERSION} \
@@ -43,5 +71,9 @@ USER 1000:1000
 # Fail the build if anything is missing or the browser cannot render.
 # pnpm is checked with the corepack env removed and a bogus HOME, like a sandbox run.
 RUN test -x /usr/bin/time && command -v bc jq curl unzip yarn >/dev/null \
+    && node --version | grep -q "^v${NODE_VERSION}$" \
+    && go version | grep -q "go${GO_VERSION} " \
+    && gh --version | grep -q "${GH_VERSION}" \
+    && command -v claude-agent-acp >/dev/null \
     && env -u COREPACK_HOME HOME=/nonexistent pnpm --version | grep -qx "${PNPM_VERSION}" \
     && chromium --headless --no-sandbox --disable-gpu --dump-dom about:blank | grep -q '<html'
